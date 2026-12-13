@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.12
 """Standalone CLI to exercise every custom_components/eolia code path against the real
 Eolia cloud API and real hardware, without needing a running Home Assistant instance.
 
@@ -61,7 +61,7 @@ from custom_components.eolia.const import (  # noqa: E402
 from custom_components.eolia.exceptions import EoliaApiError, EoliaAuthError  # noqa: E402
 from custom_components.eolia.models import EoliaCustomSettings, EoliaStatus  # noqa: E402
 
-TOKENS_FILE = REPO_ROOT / ".eolia_tokens.json"
+TOKENS_FILE = Path.home() / ".eolia_tokens.json"
 
 
 def _new_session() -> ClientSession:
@@ -211,6 +211,7 @@ async def cmd_set(args: argparse.Namespace) -> None:
         # last-known status's fixed control fields, inject silence_control (write-only,
         # no readback -- see docs/findings.md), then overlay only what was requested.
         payload = current.to_control_fields()
+        payload.pop("wind_shield_hit", None)
         payload["silence_control"] = args.silence if args.silence is not None else False
 
         if args.power is not None:
@@ -292,6 +293,7 @@ async def cmd_set_double_temp(args: argparse.Namespace) -> None:
 
         current = await api.async_get_custom_settings(appliance_id)
         payload = current.to_control_fields()
+        payload.pop("wind_shield_hit", None)
         double_mode_temp = dict(payload["double_mode_temp"])
         if args.status is not None:
             double_mode_temp["status"] = args.status
