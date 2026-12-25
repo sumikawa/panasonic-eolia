@@ -482,6 +482,40 @@ async def test_supports_is_permissive_until_functions_are_known(coordinator):
     assert coordinator.supports(APPLIANCE_ID, "not_in_the_list") is True
 
 
+async def test_set_status_drops_fields_the_model_does_not_support(
+    coordinator, initial_status
+):
+    # CS-GX221D-W reports wind_shield_hit=false and airquality=false, and a
+    # PUT carrying either field is rejected with E-21291-00007
+    # (live-confirmed 2026-12-25). The fixed field set captured on the
+    # CS-712DX2-W must be capability-gated before sending.
+    coordinator.functions[APPLIANCE_ID] = {
+        "wind_shield_hit": False,
+        "airquality": False,
+    }
+    coordinator.api.async_set_status.return_value = initial_status
+
+    await coordinator.async_set_status(APPLIANCE_ID, operation_status=False)
+
+    _, payload = coordinator.api.async_set_status.call_args.args
+    assert "wind_shield_hit" not in payload
+    assert "airquality" not in payload
+
+
+async def test_set_status_keeps_supported_fields(coordinator, initial_status):
+    coordinator.functions[APPLIANCE_ID] = {
+        "wind_shield_hit": True,
+        "airquality": True,
+    }
+    coordinator.api.async_set_status.return_value = initial_status
+
+    await coordinator.async_set_status(APPLIANCE_ID, operation_status=False)
+
+    _, payload = coordinator.api.async_set_status.call_args.args
+    assert payload["wind_shield_hit"] == initial_status.wind_shield_hit
+    assert payload["airquality"] == initial_status.airquality
+
+
 async def test_update_data_fetches_functions_once_and_failure_is_non_fatal(
     coordinator, initial_status, initial_custom_settings
 ):

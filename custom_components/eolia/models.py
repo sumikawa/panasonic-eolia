@@ -132,6 +132,36 @@ class EoliaStatus:
         return payload
 
 
+# Control fields the app only sends when the model supports the matching
+# /products/{code}/functions flag (field name -> function id). The fixed field
+# set above was captured on a CS-712DX2-W, which supports both; a CS-GX221D-W
+# reports wind_shield_hit=false and airquality=false, and including either
+# field in a PUT is rejected with the generic E-21291-00007 -- live-confirmed
+# 2026-12-25, when a power-off write carrying wind_shield_hit failed three
+# times while status reads worked, and the same write without the
+# unsupported fields was accepted.
+CAPABILITY_GATED_CONTROL_FIELDS = {
+    "wind_shield_hit": "wind_shield_hit",
+    "airquality": "airquality",
+}
+
+
+def drop_unsupported_control_fields(
+    payload: dict[str, Any], functions: dict[str, bool]
+) -> None:
+    """Remove capability-gated fields this model does not support, in place.
+
+    Only an explicit False drops a field: a missing flag (functions not
+    fetched, or the fetch failed) keeps the captured fixed contract, so a
+    capability lookup failure never changes what a working device receives.
+    """
+    if not isinstance(functions, dict):
+        return
+    for field, function_id in CAPABILITY_GATED_CONTROL_FIELDS.items():
+        if functions.get(function_id) is False:
+            payload.pop(field, None)
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class EoliaDoubleModeTemp:
     """The `double_mode_temp` sub-object of a .../customsettings response."""

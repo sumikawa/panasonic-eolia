@@ -48,7 +48,13 @@ from .exceptions import (
     EoliaDeviceUnreachableError,
     EoliaNetworkError,
 )
-from .models import EoliaCustomSettings, EoliaDevice, EoliaEco, EoliaStatus
+from .models import (
+    EoliaCustomSettings,
+    EoliaDevice,
+    EoliaEco,
+    EoliaStatus,
+    drop_unsupported_control_fields,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -518,6 +524,25 @@ class EoliaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EoliaStatus]]):
         # write made while the unit reads Nanoe failed). The nanoex field decides the rest.
         if payload["operation_mode"] == EoliaOperationMode.NANOE:
             payload["operation_mode"] = EoliaOperationMode.BLAST.value
+
+        # The fixed field set was captured on a CS-712DX2-W; models without
+        # wind shield/hit or air quality (e.g. CS-GX221D-W) reject a PUT that
+        # carries those fields at all, with the generic E-21291-00007
+        # (live-confirmed 2026-12-25). Drop them when the capability flags
+        # say so -- see models.drop_unsupported_control_fields. An explicit
+        # request for an unsupported field is an error the caller should
+        # hear about, not a silent no-op.
+        if appliance_id in self.devices:
+            await self._async_fetch_functions(appliance_id)
+        if "wind_shield_hit" in changes and not self.supports(
+            appliance_id, "wind_shield_hit"
+        ):
+            raise HomeAssistantError(
+                "This model does not support wind shield/hit."
+            )
+        drop_unsupported_control_fields(
+            payload, self.functions.get(appliance_id, {})
+        )
 
         try:
             new_status = await self.api.async_set_status(appliance_id, payload)

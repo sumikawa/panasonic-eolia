@@ -59,7 +59,11 @@ from custom_components.eolia.const import (  # noqa: E402
     EoliaOperationMode,
 )
 from custom_components.eolia.exceptions import EoliaApiError, EoliaAuthError  # noqa: E402
-from custom_components.eolia.models import EoliaCustomSettings, EoliaStatus  # noqa: E402
+from custom_components.eolia.models import (  # noqa: E402
+    EoliaCustomSettings,
+    EoliaStatus,
+    drop_unsupported_control_fields,
+)
 
 TOKENS_FILE = Path.home() / ".eolia_tokens.json"
 
@@ -211,7 +215,6 @@ async def cmd_set(args: argparse.Namespace) -> None:
         # last-known status's fixed control fields, inject silence_control (write-only,
         # no readback -- see docs/findings.md), then overlay only what was requested.
         payload = current.to_control_fields()
-        payload.pop("wind_shield_hit", None)
         payload["silence_control"] = args.silence if args.silence is not None else False
 
         if args.power is not None:
@@ -248,6 +251,29 @@ async def cmd_set(args: argparse.Namespace) -> None:
             # response's operation_token avoids the E-21291-01718 ~2-minute lockout.
             # See tests/fixtures/live_captures/37's notes.
             payload["operation_token"] = args.operation_token
+
+        # Same capability gating as coordinator.py: models without wind
+        # shield/hit or air quality (e.g. CS-GX221D-W) reject a PUT carrying
+        # those fields with E-21291-00007 (live-confirmed 2026-12-25). This
+        # replaces the old unconditional pop of wind_shield_hit, which also
+        # dropped it on models that do support it.
+        devices = await api.async_get_devices()
+        product_code = next(
+            (d.product_code for d in devices if d.appliance_id == appliance_id), ""
+        )
+        try:
+            functions = (
+                await api.async_get_functions(product_code) if product_code else {}
+            )
+        except (EoliaApiError, EoliaAuthError):
+            functions = {}
+        if args.wind_shield_hit is not None and functions.get("wind_shield_hit") is False:
+            print(
+                f"This model ({product_code}) does not support wind shield/hit.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        drop_unsupported_control_fields(payload, functions)
 
         print("About to send this control write to the real device:")
         print(json.dumps(payload, indent=2))
@@ -293,7 +319,6 @@ async def cmd_set_double_temp(args: argparse.Namespace) -> None:
 
         current = await api.async_get_custom_settings(appliance_id)
         payload = current.to_control_fields()
-        payload.pop("wind_shield_hit", None)
         double_mode_temp = dict(payload["double_mode_temp"])
         if args.status is not None:
             double_mode_temp["status"] = args.status
